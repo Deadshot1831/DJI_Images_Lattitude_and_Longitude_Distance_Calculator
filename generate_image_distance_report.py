@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import math
 from html import escape
 from pathlib import Path
@@ -9,9 +10,68 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from PIL import Image
 
 
-INPUT_DIR = Path("drive-download-20260302T063123Z-1-001")
-ORIGIN_IMAGE = "DJI_0001.JPG"
-OUTPUT_XLSX = Path("image_distances.xlsx")
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_INPUT_DIR_NAME = "drive-download-20260303T071537Z-1-001"
+DEFAULT_ORIGIN_IMAGE = "DJI_0001.JPG"
+DEFAULT_OUTPUT_XLSX = BASE_DIR / "image_distances.xlsx"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate image GPS + cumulative distance report in XLSX."
+    )
+    parser.add_argument(
+        "--input-dir",
+        default="",
+        help=(
+            "Folder containing JPG images with GPS metadata. "
+            "Relative paths are resolved from the project root."
+        ),
+    )
+    parser.add_argument(
+        "--origin-image",
+        default=DEFAULT_ORIGIN_IMAGE,
+        help="Image name to use as origin/start point (default: DJI_0001.JPG).",
+    )
+    parser.add_argument(
+        "--output",
+        default=str(DEFAULT_OUTPUT_XLSX),
+        help="Output XLSX file path (default: <project>/image_distances.xlsx).",
+    )
+    return parser.parse_args()
+
+
+def resolve_input_dir(input_dir_arg: str) -> Path:
+    if input_dir_arg:
+        candidate = Path(input_dir_arg).expanduser()
+        if not candidate.is_absolute():
+            candidate = (BASE_DIR / candidate).resolve()
+        return candidate
+
+    preferred = BASE_DIR / DEFAULT_INPUT_DIR_NAME
+    if preferred.is_dir():
+        return preferred
+
+    fallback_candidates = sorted(
+        [
+            p
+            for p in BASE_DIR.glob("drive-download-*")
+            if p.is_dir() and any(p.glob("*.JPG"))
+        ]
+    )
+    if fallback_candidates:
+        return fallback_candidates[-1]
+
+    raise FileNotFoundError(
+        f"No image folder found under {BASE_DIR} matching drive-download-* with JPG files."
+    )
+
+
+def resolve_output_path(output_arg: str) -> Path:
+    output_path = Path(output_arg).expanduser()
+    if not output_path.is_absolute():
+        output_path = (BASE_DIR / output_path).resolve()
+    return output_path
 
 
 def image_sort_key(path: Path) -> tuple[int, str]:
@@ -157,15 +217,20 @@ def write_xlsx(rows: list[tuple[str, float, float, float]], output_path: Path) -
 
 
 def main() -> None:
-    images = sorted(INPUT_DIR.glob("*.JPG"), key=image_sort_key)
+    args = parse_args()
+    input_dir = resolve_input_dir(args.input_dir)
+    output_xlsx = resolve_output_path(args.output)
+    origin_image = args.origin_image
+
+    images = sorted(input_dir.glob("*.JPG"), key=image_sort_key)
     if not images:
-        raise FileNotFoundError(f"No JPG files found in {INPUT_DIR}")
+        raise FileNotFoundError(f"No JPG files found in {input_dir}")
 
     names = [p.name for p in images]
-    if ORIGIN_IMAGE not in names:
-        raise FileNotFoundError(f"Origin image not found: {INPUT_DIR / ORIGIN_IMAGE}")
+    if origin_image not in names:
+        raise FileNotFoundError(f"Origin image not found: {input_dir / origin_image}")
 
-    start_idx = names.index(ORIGIN_IMAGE)
+    start_idx = names.index(origin_image)
     images = images[start_idx:]
 
     rows: list[tuple[str, float, float, float]] = []
@@ -181,8 +246,8 @@ def main() -> None:
         rows.append((image_path.name, lat, lon, cumulative_distance))
         prev_lat_lon = (lat, lon)
 
-    write_xlsx(rows, OUTPUT_XLSX)
-    print(f"Wrote {len(rows)} rows to {OUTPUT_XLSX}")
+    write_xlsx(rows, output_xlsx)
+    print(f"Wrote {len(rows)} rows to {output_xlsx}")
 
 
 if __name__ == "__main__":
